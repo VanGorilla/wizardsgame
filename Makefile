@@ -1,6 +1,6 @@
 CC ?= cc
 OUTPUT_PATH = output
-BINARY = $(OUTPUT_PATH)/arcane-server
+BINARY = $(OUTPUT_PATH)/wgame-server
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic
 THREAD_FLAGS ?= -pthread
 

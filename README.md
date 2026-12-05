@@ -1,12 +1,12 @@
 # wizardsgame
 
-## Arcane Labyrinth
+## Wizards Labyrinth
 
 Build and run the local two-player browser game from the repository root:
 
 ```sh
 make
-./output/arcane-server
+./output/wgame-server
 ```
 
 Open <http://127.0.0.1:8080>. The server accepts an optional port argument.
