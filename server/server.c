@@ -11,6 +11,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -64,6 +65,127 @@ static const char *const player_names[PLAYER_COUNT] = {"Aster", "Bramble"};
 static Game game;
 static bool player_claimed[PLAYER_COUNT];
 static pthread_mutex_t game_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+#define WS_CLIENT_CAPACITY 64
+typedef struct {
+    int fd;
+    int player;
+} WebSocketClient;
+static WebSocketClient websocket_clients[WS_CLIENT_CAPACITY];
+static pthread_mutex_t websocket_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t sha_rotate_left(uint32_t value, unsigned count) {
+    return (value << count) | (value >> (32 - count));
+}
+
+static void sha1(const unsigned char *data, size_t length, unsigned char digest[20]) {
+    uint32_t h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe;
+    uint32_t h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    uint64_t bit_length = (uint64_t)length * 8;
+    size_t padded_length = (length + 9 + 63) & ~(size_t)63;
+    unsigned char *block = calloc(padded_length, 1);
+    if (!block) return;
+    memcpy(block, data, length);
+    block[length] = 0x80;
+    for (int i = 0; i < 8; i++) block[padded_length - 1 - i] = (unsigned char)(bit_length >> (i * 8));
+
+    for (size_t offset = 0; offset < padded_length; offset += 64) {
+        uint32_t words[80];
+        for (int i = 0; i < 16; i++) {
+            size_t n = offset + (size_t)i * 4;
+            words[i] = ((uint32_t)block[n] << 24) | ((uint32_t)block[n + 1] << 16) |
+                       ((uint32_t)block[n + 2] << 8) | (uint32_t)block[n + 3];
+        }
+        for (int i = 16; i < 80; i++) {
+            uint32_t value = words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16];
+            words[i] = sha_rotate_left(value, 1);
+        }
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5a827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+            else { f = b ^ c ^ d; k = 0xca62c1d6; }
+            uint32_t temp = sha_rotate_left(a, 5) + f + e + k + words[i];
+            e = d; d = c; c = sha_rotate_left(b, 30); b = a; a = temp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    free(block);
+    uint32_t hashes[5] = {h0, h1, h2, h3, h4};
+    for (int i = 0; i < 5; i++) {
+        digest[i * 4] = (unsigned char)(hashes[i] >> 24);
+        digest[i * 4 + 1] = (unsigned char)(hashes[i] >> 16);
+        digest[i * 4 + 2] = (unsigned char)(hashes[i] >> 8);
+        digest[i * 4 + 3] = (unsigned char)hashes[i];
+    }
+}
+
+static size_t base64_encode(const unsigned char *input, size_t length, char *output, size_t capacity) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t used = 0;
+    for (size_t i = 0; i < length; i += 3) {
+        if (used + 4 >= capacity) return 0;
+        uint32_t value = (uint32_t)input[i] << 16;
+        if (i + 1 < length) value |= (uint32_t)input[i + 1] << 8;
+        if (i + 2 < length) value |= input[i + 2];
+        output[used++] = alphabet[(value >> 18) & 63];
+        output[used++] = alphabet[(value >> 12) & 63];
+        output[used++] = i + 1 < length ? alphabet[(value >> 6) & 63] : '=';
+        output[used++] = i + 2 < length ? alphabet[value & 63] : '=';
+    }
+    output[used] = '\0';
+    return used;
+}
+
+static bool send_all_bytes(int fd, const void *data, size_t length) {
+    const unsigned char *cursor = data;
+    while (length > 0) {
+        ssize_t sent = send(fd, cursor, length, 0);
+        if (sent <= 0) return false;
+        cursor += sent;
+        length -= (size_t)sent;
+    }
+    return true;
+}
+
+static bool websocket_send_frame(int fd, unsigned char opcode, const char *payload, size_t length) {
+    unsigned char header[10];
+    size_t header_length;
+    header[0] = (unsigned char)(0x80 | opcode);
+    if (length < 126) {
+        header[1] = (unsigned char)length;
+        header_length = 2;
+    } else if (length <= 65535) {
+        header[1] = 126;
+        header[2] = (unsigned char)(length >> 8);
+        header[3] = (unsigned char)length;
+        header_length = 4;
+    } else {
+        header[1] = 127;
+        for (int i = 0; i < 8; i++) header[9 - i] = (unsigned char)(length >> (i * 8));
+        header_length = 10;
+    }
+    if (!send_all_bytes(fd, header, header_length)) return false;
+    return length == 0 || send_all_bytes(fd, payload, length);
+}
+
+static char *find_header(char *headers, const char *name) {
+    size_t name_length = strlen(name);
+    char *line = headers;
+    while (line) {
+        char *next = strstr(line, "\r\n");
+        if (strncasecmp(line, name, name_length) == 0) {
+            char *value = line + name_length;
+            while (*value == ' ' || *value == '\t') value++;
+                return value;
+        }
+        if (!next) break;
+        line = next + 2;
+    }
+    return NULL;
+}
 
 static void add_log(const char *message) {
     if (game.log_count == LOG_COUNT) {
@@ -471,6 +593,112 @@ static bool handle_action(int player_index, const char *body, char *error, size_
     return false;
 }
 
+static void broadcast_game_state(void) {
+    pthread_mutex_lock(&websocket_mutex);
+    for (int i = 0; i < WS_CLIENT_CAPACITY; i++) {
+        if (websocket_clients[i].fd >= 0) {
+            char body[RESPONSE_CAPACITY];
+            make_state_json(body, sizeof(body), websocket_clients[i].player);
+            websocket_send_frame(websocket_clients[i].fd, 1, body, strlen(body));
+        }
+    }
+    pthread_mutex_unlock(&websocket_mutex);
+}
+
+static bool recv_exact(int fd, unsigned char *buffer, size_t length) {
+    size_t received = 0;
+    while (received < length) {
+        ssize_t count = recv(fd, buffer + received, length - received, 0);
+        if (count <= 0) return false;
+        received += (size_t)count;
+    }
+    return true;
+}
+
+static void handle_websocket(int client, char *request, char *header_end) {
+    char *key = find_header(request, "Sec-WebSocket-Key:");
+    char *upgrade = find_header(request, "Upgrade:");
+    if (!key || !upgrade) {
+        send_json(client, 400, "Bad Request", "{\"error\":\"Invalid WebSocket handshake.\"}");
+        return;
+    }
+
+    char key_value[128];
+    size_t key_length = 0;
+    while (*key && *key != '\r' && *key != '\n' && key_length + 1 < sizeof(key_value)) {
+        key_value[key_length++] = *key++;
+    }
+    key_value[key_length] = '\0';
+    while (key_length > 0 && key_value[key_length - 1] == ' ') key_value[--key_length] = '\0';
+
+    static const char websocket_guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    char combined[160];
+    snprintf(combined, sizeof(combined), "%s%s", key_value, websocket_guid);
+    unsigned char digest[20];
+    sha1((unsigned char *)combined, strlen(combined), digest);
+    char accept[40];
+    base64_encode(digest, sizeof(digest), accept, sizeof(accept));
+
+    char response[512];
+    int length = snprintf(response, sizeof(response),
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
+    if (length <= 0 || (size_t)length >= sizeof(response) || !send_all_bytes(client, response, (size_t)length)) return;
+
+    int player = read_player_cookie(request, header_end);
+    if (player < 0) player = 0;
+    pthread_mutex_lock(&websocket_mutex);
+    int slot = -1;
+    for (int i = 0; i < WS_CLIENT_CAPACITY; i++) {
+        if (websocket_clients[i].fd < 0) { slot = i; websocket_clients[i].fd = client; websocket_clients[i].player = player; break; }
+    }
+    pthread_mutex_unlock(&websocket_mutex);
+    if (slot < 0) return;
+
+    char body[RESPONSE_CAPACITY];
+    pthread_mutex_lock(&game_mutex);
+    make_state_json(body, sizeof(body), player);
+    pthread_mutex_unlock(&game_mutex);
+    websocket_send_frame(client, 1, body, strlen(body));
+
+    for (;;) {
+        unsigned char first[2];
+        if (!recv_exact(client, first, sizeof(first))) break;
+        unsigned char opcode = first[0] & 0x0f;
+        bool masked = (first[1] & 0x80) != 0;
+        uint64_t payload_length = first[1] & 0x7f;
+        if (payload_length == 126) {
+            unsigned char extended[2];
+            if (!recv_exact(client, extended, sizeof(extended))) break;
+            payload_length = ((uint64_t)extended[0] << 8) | extended[1];
+        } else if (payload_length == 127) {
+            unsigned char extended[8];
+            if (!recv_exact(client, extended, sizeof(extended))) break;
+            payload_length = 0;
+            for (int i = 0; i < 8; i++) payload_length = (payload_length << 8) | extended[i];
+        }
+        unsigned char mask[4] = {0};
+        if (masked && !recv_exact(client, mask, sizeof(mask))) break;
+        if (payload_length > REQUEST_CAPACITY) break;
+        unsigned char *payload = payload_length ? malloc((size_t)payload_length) : NULL;
+        if (payload_length && (!payload || !recv_exact(client, payload, (size_t)payload_length))) {
+            free(payload);
+            break;
+        }
+        if (masked) for (uint64_t i = 0; i < payload_length; i++) payload[i] ^= mask[i % 4];
+        if (opcode == 0x8) break;
+        if (opcode == 0x9) websocket_send_frame(client, 0xA, (const char *)payload, (size_t)payload_length);
+        free(payload);
+    }
+
+    pthread_mutex_lock(&websocket_mutex);
+    websocket_clients[slot].fd = -1;
+    websocket_clients[slot].player = -1;
+    pthread_mutex_unlock(&websocket_mutex);
+}
+
 static void handle_client(int client) {
     char request[REQUEST_CAPACITY];
     size_t received = 0;
@@ -483,6 +711,18 @@ static void handle_client(int client) {
         header_end = strstr(request, "\r\n\r\n");
     }
     if (!header_end) return;
+
+    char *upgrade = find_header(request, "Upgrade:");
+    char *websocket_key = find_header(request, "Sec-WebSocket-Key:");
+    char *method_path = request;
+    char parsed_method[8] = {0};
+    char parsed_path[128] = {0};
+    if (sscanf(method_path, "%7s %127s", parsed_method, parsed_path) == 2 &&
+        strcmp(parsed_method, "GET") == 0 && strcmp(parsed_path, "/ws") == 0 &&
+        upgrade && websocket_key) {
+        handle_websocket(client, request, header_end);
+        return;
+    }
 
     size_t header_size = (size_t)(header_end + 4 - request);
     size_t body_size = 0;
@@ -524,6 +764,7 @@ static void handle_client(int client) {
         } else {
             pthread_mutex_lock(&game_mutex);
             reset_game();
+            broadcast_game_state();
             pthread_mutex_unlock(&game_mutex);
             send_state(client, player, false);
         }
@@ -535,6 +776,7 @@ static void handle_client(int client) {
         } else {
             pthread_mutex_lock(&game_mutex);
             bool action_succeeded = handle_action(player, header_end + 4, error, sizeof(error));
+            if (action_succeeded) broadcast_game_state();
             pthread_mutex_unlock(&game_mutex);
             if (action_succeeded) {
                 send_state(client, player, false);
@@ -590,6 +832,10 @@ int main(int argc, char **argv) {
     }
 
     reset_game();
+    for (int i = 0; i < WS_CLIENT_CAPACITY; i++) {
+        websocket_clients[i].fd = -1;
+        websocket_clients[i].player = -1;
+    }
     printf("Arcane Labyrinth is listening on port %d (all network interfaces).\n", port);
     printf("Use http://127.0.0.1:%d locally or http://<this-computer-LAN-IP>:%d from another device.\n", port, port);
     fflush(stdout);
