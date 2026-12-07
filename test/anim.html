@@ -1,0 +1,44 @@
+<canvas id="canvas" width="400" height="200"></canvas>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const sprite = new Image();
+sprite.src = 'bitmap/wiz_horiz_walk.png';
+
+let frame = 0;
+const frameCount = 10;
+
+sprite.onload = () => {
+    const frameWidth = sprite.width / frameCount;
+    const frameHeight = sprite.height;
+
+    function animate() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.drawImage(
+            sprite,
+            frame * frameWidth,
+            0,
+            frameWidth,
+            frameHeight,
+            100,
+            50,
+            frameWidth / 4,
+            frameHeight / 4
+        );
+
+        frame = (frame + 1) % frameCount;
+
+        setTimeout(animate, 100);
+    }
+
+    animate();
+};
+
+sprite.onerror = () => {
+    console.error("Could not load", sprite.src);
+};
+
+</script>

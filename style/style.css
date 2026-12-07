@@ -40,10 +40,9 @@ button { font: inherit; color: inherit; }
 .board-heading h2 { font: 600 23px var(--serif); margin: 4px 0 0; }
 .turn-marker { font: 11px var(--mono); color: var(--gold-bright); border: 1px solid #62573b; padding: 8px 11px; border-radius: 2px; }
 .board-frame { padding: 9px; border: 1px solid #65715c; background: #111a16; box-shadow: 0 16px 42px #0d1411a3; }
-.board { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; aspect-ratio: 9 / 7; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; aspect-ratio: 1; }
 .tile { min-width: 0; border: 0; border-radius: 1px; position: relative; display: grid; place-items: center; background: var(--floor); }
 .tile.floor:nth-child(odd) { background: var(--floor-light); }
-.tile.wall { background: linear-gradient(135deg, #405044, #2c3b32); box-shadow: inset 0 0 0 1px #526253, inset 0 -4px 0 #26342b; }
 .tile.home:after { content: ''; position: absolute; inset: 20%; border: 1px dashed #c3ad6970; border-radius: 50%; }
 .tile.current { cursor: pointer; }
 .tile.current:hover { box-shadow: inset 0 0 0 2px var(--gold); }
@@ -88,6 +87,6 @@ button { font: inherit; color: inherit; }
 .page-footer { display: flex; justify-content: space-between; border-top: 1px solid var(--line); color: #849086; padding: 14px 0 23px; font: 9px var(--mono); }
 dialog { padding: 0; border: 1px solid #78816c; background: #202e27; color: var(--ink); width: min(430px, calc(100% - 32px)); box-shadow: 0 20px 70px #000a; }.winner-content { padding: 35px; text-align: center; }.winner-content h2 { font: 700 30px var(--serif); margin: 12px 0; }.winner-content p { color: var(--muted); font-size: 13px; margin-bottom: 22px; }dialog::backdrop { background: #080e0bc9; }
 @media (max-width: 760px) {
-  .game-shell { width: min(620px, calc(100% - 28px)); }.topbar { height: 78px; }.game-layout { grid-template-columns: 1fr; gap: 26px; padding-top: 25px; }.side-panel { border-left: 0; border-top: 1px solid var(--line); padding: 20px 0 0; }.board-frame { padding: 6px; }.board { gap: 2px; }.tile.wall { box-shadow: inset 0 0 0 1px #526253, inset 0 -2px 0 #26342b; }.board-heading h2 { font-size: 21px; }.page-footer { gap: 12px; font-size: 8px; }
+  .game-shell { width: min(620px, calc(100% - 28px)); }.topbar { height: 78px; }.game-layout { grid-template-columns: 1fr; gap: 26px; padding-top: 25px; }.side-panel { border-left: 0; border-top: 1px solid var(--line); padding: 20px 0 0; }.board-frame { padding: 6px; }.board { gap: 0; }.board-heading h2 { font-size: 21px; }.page-footer { gap: 12px; font-size: 8px; }
 }
 @media (max-width: 380px) { .board-footer { gap: 10px; font-size: 9px; }.game-shell { width: calc(100% - 20px); }.board-frame { padding: 4px; } }

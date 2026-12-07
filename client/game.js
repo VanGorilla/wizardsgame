@@ -31,18 +31,21 @@ function render() {
   document.querySelector('#active-actions').textContent = `${state.actionsLeft} / 3`;
 
   boardElement.innerHTML = '';
-  for (let y = 0; y < state.map.length; y++) {
-    for (let x = 0; x < state.map[y].length; x++) {
+  for (let y = 0; y < state.verticalWalls.length; y++) {
+    for (let x = 0; x < state.verticalWalls[y].length - 1; x++) {
       const tile = document.createElement('button');
-      const isWall = state.map[y][x] === '#';
       const playerIndex = state.players.findIndex((player) => player.x === x && player.y === y);
       const isHome = state.players.some((player) => player.homeX === x && player.homeY === y);
       const relic = state.relics.find((item) => item.available && item.x === x && item.y === y);
       tile.type = 'button';
-      tile.className = `tile ${isWall ? 'wall' : 'floor'} ${isHome ? 'home' : ''} ${!isWall && !isOver ? 'current' : ''}`;
+      tile.className = `tile floor ${isHome ? 'home' : ''} ${!isOver ? 'current' : ''}`;
+      tile.style.borderTop = state.horizontalWalls[y][x] ? '2px solid var(--wall)' : '2px solid transparent';
+      tile.style.borderRight = state.verticalWalls[y][x + 1] ? '2px solid var(--wall)' : '2px solid transparent';
+      tile.style.borderBottom = state.horizontalWalls[y + 1][x] ? '2px solid var(--wall)' : '2px solid transparent';
+      tile.style.borderLeft = state.verticalWalls[y][x] ? '2px solid var(--wall)' : '2px solid transparent';
       tile.setAttribute('role', 'gridcell');
-      tile.setAttribute('aria-label', `${isWall ? 'Wall' : 'Floor'} at ${x + 1}, ${y + 1}${playerIndex >= 0 ? `, ${state.players[playerIndex].name}` : ''}${relic ? ', relic' : ''}`);
-      tile.disabled = isWall || isOver;
+      tile.setAttribute('aria-label', `Cell at ${x + 1}, ${y + 1}${playerIndex >= 0 ? `, ${state.players[playerIndex].name}` : ''}${relic ? ', relic' : ''}`);
+      tile.disabled = isOver;
       if (relic) tile.insertAdjacentHTML('beforeend', '<span class="relic-mark" aria-hidden="true">✦</span>');
       if (playerIndex >= 0) {
         const wizard = document.createElement('span');

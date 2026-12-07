@@ -15,8 +15,8 @@
 #include <pthread.h>
 #include <unistd.h>
 
-#define MAP_WIDTH 9
-#define MAP_HEIGHT 7
+#define MAP_WIDTH 5
+#define MAP_HEIGHT 5
 #define PLAYER_COUNT 2
 #define RELIC_COUNT 3
 #define LOG_COUNT 8
@@ -51,14 +51,20 @@ typedef struct {
     int log_count;
 } Game;
 
-static const char *const map_rows[MAP_HEIGHT] = {
-    "#########",
-    "#.......#",
-    "#.#.#...#",
-    "#.......#",
-    "#...#.#.#",
-    "#.......#",
-    "#########"
+#define WALL_ROW_WIDTH (MAP_WIDTH * 2 + 1)
+#define QUADRANT_WALLS_SIZE ((MAP_HEIGHT + 1) * MAP_WIDTH + MAP_HEIGHT * (MAP_WIDTH + 1))
+static const unsigned char walls_q1[QUADRANT_WALLS_SIZE] = {
+    1, 1, 0, 1, 1,
+    1, 1, 0, 0, 0, 1,
+    0, 0, 1, 0, 0,
+    1, 0, 1, 0, 1, 1,
+    1, 0, 0, 1, 0,
+    0, 0, 0, 0, 0, 0,
+    0, 1, 0, 0, 1,
+    1, 1, 0, 1, 0, 1,
+    0, 0, 1, 0, 0,
+    1, 0, 0, 0, 1, 1,
+    1, 1, 0, 1, 1
 };
 
 static const char *const player_names[PLAYER_COUNT] = {"Aster", "Bramble"};
@@ -198,18 +204,37 @@ static void add_log(const char *message) {
 
 static void reset_game(void) {
     memset(&game, 0, sizeof(game));
-    game.players[0] = (Player){1, 1, 3, 0, 0, 1, 1, 1};
-    game.players[1] = (Player){7, 5, 3, 0, 0, 1, 7, 5};
-    game.relics[0] = (Relic){7, 1, -1, true};
-    game.relics[1] = (Relic){1, 5, -1, true};
-    game.relics[2] = (Relic){5, 3, -1, true};
+    game.players[0] = (Player){0, 0, 3, 0, 0, 1, 0, 0};
+    game.players[1] = (Player){4, 4, 3, 0, 0, 1, 4, 4};
+    game.relics[0] = (Relic){4, 0, -1, true};
+    game.relics[1] = (Relic){0, 4, -1, true};
+    game.relics[2] = (Relic){2, 2, -1, true};
     game.actions_left = 3;
     game.winner = -1;
     add_log("Aster and Bramble enter the labyrinth.");
 }
 
-static bool is_open(int x, int y) {
-    return x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT && map_rows[y][x] == '.';
+static bool is_inside(int x, int y) {
+    return x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT;
+}
+
+static bool has_wall_between(int x, int y, int next_x, int next_y) {
+    if (!is_inside(x, y) || !is_inside(next_x, next_y) ||
+        abs(next_x - x) + abs(next_y - y) != 1) {
+        return true;
+    }
+
+    size_t index;
+    if (next_y < y) {
+        index = (size_t)y * WALL_ROW_WIDTH + (size_t)x;
+    } else if (next_y > y) {
+        index = (size_t)(y + 1) * WALL_ROW_WIDTH + (size_t)x;
+    } else if (next_x < x) {
+        index = (size_t)y * WALL_ROW_WIDTH + MAP_WIDTH + (size_t)x;
+    } else {
+        index = (size_t)y * WALL_ROW_WIDTH + MAP_WIDTH + (size_t)next_x;
+    }
+    return walls_q1[index] != 0;
 }
 
 static int other_player(int player) {
@@ -244,11 +269,45 @@ static void escape_json(const char *input, char *output, size_t capacity) {
 
 static void make_state_json(char *output, size_t capacity, int client_player) {
     size_t used = 0;
-    int written = snprintf(output, capacity,
-        "{\"map\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],\"players\":[",
-        map_rows[0], map_rows[1], map_rows[2], map_rows[3], map_rows[4], map_rows[5], map_rows[6]);
+    int written = snprintf(output, capacity, "{\"horizontalWalls\":[");
     if (written < 0 || (size_t)written >= capacity) return;
     used = (size_t)written;
+
+    for (int y = 0; y <= MAP_HEIGHT; y++) {
+        written = snprintf(output + used, capacity - used, "%s[", y ? "," : "");
+        if (written < 0 || (size_t)written >= capacity - used) return;
+        used += (size_t)written;
+        for (int x = 0; x < MAP_WIDTH; x++) {
+            size_t index = (size_t)y * WALL_ROW_WIDTH + (size_t)x;
+            written = snprintf(output + used, capacity - used, "%s%u", x ? "," : "", walls_q1[index]);
+            if (written < 0 || (size_t)written >= capacity - used) return;
+            used += (size_t)written;
+        }
+        written = snprintf(output + used, capacity - used, "]");
+        if (written < 0 || (size_t)written >= capacity - used) return;
+        used += (size_t)written;
+    }
+
+    written = snprintf(output + used, capacity - used, "],\"verticalWalls\":[");
+    if (written < 0 || (size_t)written >= capacity - used) return;
+    used += (size_t)written;
+    for (int y = 0; y < MAP_HEIGHT; y++) {
+        written = snprintf(output + used, capacity - used, "%s[", y ? "," : "");
+        if (written < 0 || (size_t)written >= capacity - used) return;
+        used += (size_t)written;
+        for (int x = 0; x <= MAP_WIDTH; x++) {
+            size_t index = (size_t)y * WALL_ROW_WIDTH + MAP_WIDTH + (size_t)x;
+            written = snprintf(output + used, capacity - used, "%s%u", x ? "," : "", walls_q1[index]);
+            if (written < 0 || (size_t)written >= capacity - used) return;
+            used += (size_t)written;
+        }
+        written = snprintf(output + used, capacity - used, "]");
+        if (written < 0 || (size_t)written >= capacity - used) return;
+        used += (size_t)written;
+    }
+    written = snprintf(output + used, capacity - used, "],\"players\":[");
+    if (written < 0 || (size_t)written >= capacity - used) return;
+    used += (size_t)written;
 
     for (int i = 0; i < PLAYER_COUNT; i++) {
         Player *player = &game.players[i];
@@ -478,7 +537,8 @@ static bool handle_action(int player_index, const char *body, char *error, size_
         if (strcmp(action, "move") == 0) {
             int x = player->x + dx;
             int y = player->y + dy;
-            if (!is_open(x, y) || (opponent->x == x && opponent->y == y)) {
+            if (!is_inside(x, y) || has_wall_between(player->x, player->y, x, y) ||
+                (opponent->x == x && opponent->y == y)) {
                 snprintf(error, error_capacity, "That tile is blocked.");
                 return false;
             }
@@ -497,9 +557,11 @@ static bool handle_action(int player_index, const char *body, char *error, size_
         }
         int distance = -1;
         for (int step = 1; step <= 3; step++) {
+            int previous_x = player->x + dx * (step - 1);
+            int previous_y = player->y + dy * (step - 1);
             int x = player->x + dx * step;
             int y = player->y + dy * step;
-            if (!is_open(x, y)) break;
+            if (!is_inside(x, y) || has_wall_between(previous_x, previous_y, x, y)) break;
             if (opponent->x == x && opponent->y == y) {
                 distance = step;
                 break;
@@ -517,7 +579,9 @@ static bool handle_action(int player_index, const char *body, char *error, size_
         add_log(message);
         int pushed_x = opponent->x + dx;
         int pushed_y = opponent->y + dy;
-        if (is_open(pushed_x, pushed_y) && !(player->x == pushed_x && player->y == pushed_y)) {
+        if (is_inside(pushed_x, pushed_y) &&
+            !has_wall_between(opponent->x, opponent->y, pushed_x, pushed_y) &&
+            !(player->x == pushed_x && player->y == pushed_y)) {
             opponent->x = pushed_x;
             opponent->y = pushed_y;
         }
@@ -836,7 +900,7 @@ int main(int argc, char **argv) {
         websocket_clients[i].fd = -1;
         websocket_clients[i].player = -1;
     }
-    printf("Arcane Labyrinth is listening on port %d (all network interfaces).\n", port);
+    printf("Wizard Game is listening on port %d (all network interfaces).\n", port);
     printf("Use http://127.0.0.1:%d locally or http://<this-computer-LAN-IP>:%d from another device.\n", port, port);
     fflush(stdout);
     for (;;) {
