@@ -5,7 +5,7 @@ const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
 const sprite = new Image();
-sprite.src = 'bitmap/wiz_horiz_walk.png';
+sprite.src = 'bitmap/wiz_horiz_walk_edit.png';
 
 let frame = 0;
 const frameCount = 10;
@@ -13,25 +13,26 @@ const frameCount = 10;
 sprite.onload = () => {
     const frameWidth = sprite.width / frameCount;
     const frameHeight = sprite.height;
-
+    // const frame_nrs = Array(frameCount).fill(1);
+    const frame_nrs = [9,8,1,4,5,6]
     function animate() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         ctx.drawImage(
             sprite,
-            frame * frameWidth,
+            frame_nrs[frame] * frameWidth,
             0,
             frameWidth,
             frameHeight,
             100,
             50,
-            frameWidth / 4,
-            frameHeight / 4
+            frameWidth*2,
+            frameHeight*2
         );
 
-        frame = (frame + 1) % frameCount;
+        frame = (frame + 1) % 6;
 
-        setTimeout(animate, 100);
+        setTimeout(animate, 80);
     }
 
     animate();
